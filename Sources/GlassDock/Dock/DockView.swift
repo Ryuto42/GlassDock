@@ -341,8 +341,10 @@ struct DockBar: View {
             Button("Dock 設定…") { SettingsWindowController.shared.show() }
             Button("ウィジェットを追加…") { SettingsWindowController.shared.show(tab: .widgets) }
             Toggle("自動的に隠す", isOn: Binding(get: { settings.autoHide }, set: { settings.autoHide = $0 }))
-            Divider()
-            Button("GlassDock を終了") { NSApp.terminate(nil) }
+            if AppHost.isStandalone {
+                Divider()
+                Button("GlassDock を終了") { NSApp.terminate(nil) }
+            }
         }
         .animation(settings.spring(), value: model.items.map(\.id))
     }

@@ -14,6 +14,9 @@ enum PreviewMode {
 final class PreviewState {
     var item: DockItem?
     var windows: [WindowInfo] = []
+    // 分割表示の組（左・上から順の ID）と、組の相方のうち別のアプリのウィンドウ
+    var splitSets: [[CGWindowID]] = []
+    var splitPartners: [WindowInfo] = []
     var phase: PreviewPhase = .hidden
     var anchor: CGPoint = .zero
     var seedLength: CGFloat = 40
@@ -47,6 +50,7 @@ final class PreviewController {
     private var openWork: DispatchWorkItem?
     private var refreshTimer: Timer?
     private var loadTask: Task<Void, Never>?
+    private var awaitingList = false
     private var generation = 0
     private var monitors: [Any] = []
     private var watchTimer: Timer?
@@ -244,7 +248,7 @@ final class PreviewController {
                 openWork = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
             } else {
-                loadTask?.cancel()
+                cancelLoad()
                 stopRefresh()
                 whenThumbnailsReady(current, mode: mode, gen) { [weak self] in self?.swap(to: current, mode: mode, anchor: anchor, windows: [], gen) }
             }
@@ -256,7 +260,8 @@ final class PreviewController {
         state.anchor = anchor
         state.item = current
         state.mode = mode
-        state.windows = []
+        // 閉じる途中で同じアイコンに戻ったときは、今の一覧を残して中身の大きさが跳ねないようにする
+        if changed || !needsWindows { state.windows = [] }
         if needsWindows {
             reload(for: current) { [weak self] windows in
                 guard let self, gen == self.generation else { return }
@@ -269,7 +274,7 @@ final class PreviewController {
             openWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
         } else {
-            loadTask?.cancel()
+            cancelLoad()
             stopRefresh()
             whenThumbnailsReady(current, mode: mode, gen) { [weak self] in self?.open(gen) }
         }
@@ -371,7 +376,7 @@ final class PreviewController {
         showWork?.cancel()
         hideWork?.cancel()
         openWork?.cancel()
-        loadTask?.cancel()
+        cancelLoad()
         stopRefresh()
         generation += 1
         let gen = generation
@@ -405,6 +410,8 @@ final class PreviewController {
         state.phase = .hidden
         state.item = nil
         state.windows = []
+        state.splitSets = []
+        state.splitPartners = []
         session.reset()
         panel?.orderOut(nil)
         activeContext?.visibility.scheduleHide()
@@ -440,25 +447,46 @@ final class PreviewController {
 
     func reload(for target: DockItem? = nil, completion: (([WindowInfo]) -> Void)? = nil) {
         guard let item = target ?? state.item, let pid = item.runningApp?.processIdentifier else { return }
+        // 定期更新が、開くための読み込み（completion 付き）を取り消さないようにする
+        if completion == nil, target == nil, awaitingList { return }
         loadTask?.cancel()
+        awaitingList = completion != nil
         let maxSide = CGFloat(settings.previewSize)
+        let sets = SharedWindows.splitSets?().filter { $0.contains { $0.pid == pid } } ?? []
         loadTask = Task { [weak self] in
             let service = WindowService.shared
-            let windows = await service.windows(pid: pid)
+            let all = await service.windows(pid: pid, partners: sets.flatMap { $0 })
             guard let self, !Task.isCancelled else { return }
+            self.awaitingList = false
+            let windows = all.filter { $0.pid == pid }
+            let partners = all.filter { $0.pid != pid }
+            let setIDs = sets.map { $0.map(\.windowID) }
+            if self.state.splitSets != setIDs { self.state.splitSets = setIDs }
+            if self.state.splitPartners != partners { self.state.splitPartners = partners }
             if let completion {
                 completion(windows)
             } else if self.state.item?.id == item.id {
                 self.apply(windows)
             }
-            let images = await service.captureThumbnails(for: windows, maxSide: maxSide)
+            let images = await service.captureThumbnails(for: all, maxSide: maxSide)
             guard !Task.isCancelled, self.state.item?.id == item.id, !images.isEmpty else { return }
+            let updated = self.state.splitPartners.map { w in
+                var w = w
+                if let img = images[w.id] { w.thumbnail = img }
+                return w
+            }
+            if updated != self.state.splitPartners { self.state.splitPartners = updated }
             self.apply(self.state.windows.map { w in
                 var w = w
                 if let img = images[w.id] { w.thumbnail = img }
                 return w
             })
         }
+    }
+
+    private func cancelLoad() {
+        loadTask?.cancel()
+        awaitingList = false
     }
 
     // 一覧の順番は前回のまま保ち、サムネイルだけの更新はアニメーションさせない（チラつき防止）
@@ -500,6 +528,15 @@ final class PreviewController {
     func focus(_ window: WindowInfo) {
         hide(animated: true)
         WindowService.shared.focus(window)
+    }
+
+    // 分割表示の組は相方を先に、Dock で選んだアプリのウィンドウを最後に出して操作対象にする
+    func focus(set windows: [WindowInfo]) {
+        let pid = state.item?.runningApp?.processIdentifier
+        hide(animated: true)
+        for w in windows.filter({ $0.pid != pid }) + windows.filter({ $0.pid == pid }) {
+            WindowService.shared.focus(w)
+        }
     }
 
     func close(_ window: WindowInfo) {

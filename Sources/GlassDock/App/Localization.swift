@@ -1,13 +1,15 @@
 import Foundation
 
 // 日本語の文字列をそのままキーにして、Resources/<言語>.lproj/Localizable.strings から訳を引く。
-// SwiftUI の Text("…") などに直接書いた文字列は自動で引かれるので、String として扱う文字列だけこれを通す
-nonisolated func loc(_ key: String) -> String {
-    Bundle.main.localizedString(forKey: key, value: key, table: nil)
+// SwiftUI の Text("…") などに直接書いた文字列は自動で引かれるので、String として扱う文字列だけこれを通す。
+// 統合アプリでは他の機能と Localizable.strings がぶつかるため、GlassDock.strings を先に引く
+nonisolated package func loc(_ key: String) -> String {
+    let own = Bundle.main.localizedString(forKey: key, value: key, table: "GlassDock")
+    return own != key ? own : Bundle.main.localizedString(forKey: key, value: key, table: nil)
 }
 
 // 書式付き。キーには %@ や %d を含める（例: loc("%d 項目", count)）
-nonisolated func loc(_ key: String, _ args: CVarArg...) -> String {
+nonisolated package func loc(_ key: String, _ args: CVarArg...) -> String {
     String(format: loc(key), locale: Locale.current, arguments: args)
 }
 

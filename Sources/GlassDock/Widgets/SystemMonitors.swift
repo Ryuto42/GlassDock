@@ -101,7 +101,7 @@ final class ProcessMonitor {
         busy = false
         guard on else { return }
         sample()
-        let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.sample() } }
+        let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.sample() } }
         t.tolerance = 0.8
         RunLoop.main.add(t, forMode: .common)
         timer = t

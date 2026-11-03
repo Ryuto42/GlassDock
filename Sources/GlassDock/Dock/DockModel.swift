@@ -38,6 +38,7 @@ final class DockModel {
     @ObservationIgnored private var lingering: [String: [pid_t]] = [:]
     @ObservationIgnored private var lingeringScan: (running: Bool, again: Bool) = (false, false)
     @ObservationIgnored private var lingeringTimer: Timer?
+    @ObservationIgnored private var lastBadgeRefresh = Date.distantPast
     @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
     @ObservationIgnored private let settings = DockSettings.shared
     @ObservationIgnored private var iconCache: [String: NSImage] = [:]
@@ -50,6 +51,9 @@ final class DockModel {
         loadPinned()
         hiddenPIDs = Set(NSWorkspace.shared.runningApplications.filter(\.isHidden).map(\.processIdentifier))
         observeWorkspace()
+        SystemActivity.shared.onChange { active in
+            if active, DockModel.shared.settings.showBadges { DockModel.shared.refreshBadges() }
+        }
         rebuild()
         scanLingering()
         updateBadgeTimer()
@@ -76,8 +80,10 @@ final class DockModel {
 
     private func readPersisted() {
         let d = UserDefaults.standard
+        // 見つからないアプリも固定からは外さない（起動直後に外付けの場所がまだ読めない・アップデートで入れ替え中など）。
+        // ここで外すと、続く savePinned で保存し直されて固定が消えてしまう。Dock に並べるかは rebuild で決める
         pinnedApps = (d.stringArray(forKey: "pinnedApps") ?? []).map { URL(fileURLWithPath: $0) }
-            .filter { $0.standardizedFileURL != Self.finderURL && FileManager.default.fileExists(atPath: $0.path) }
+            .filter { $0.standardizedFileURL != Self.finderURL }
         pinnedFolders = (d.stringArray(forKey: "pinnedFolders") ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) }
         if d.object(forKey: "trailingWidgets") == nil {
             trailingWidgets = [.weather, .calendar]
@@ -154,6 +160,7 @@ final class DockModel {
         }
         for url in pinnedApps {
             let app = runningApp(for: url)
+            guard app != nil || FileManager.default.fileExists(atPath: url.path) else { continue }
             var item = DockItem.app(url: url, pinned: true, running: app)
             if app == nil { item.lingeringPIDs = lingeringPIDs(for: url) }
             guard !result.contains(where: { $0.id == item.id }) else { continue }
@@ -448,8 +455,12 @@ final class DockModel {
                 lingeringTimer?.invalidate()
                 lingeringTimer = nil
             } else if lingeringTimer == nil {
-                let timer = Timer(timeInterval: 5, repeats: true) { _ in MainActor.assumeIsolated { DockModel.shared.scanLingering() } }
-                timer.tolerance = 2
+                let timer = Timer(timeInterval: 30, repeats: true) { _ in
+                    MainActor.assumeIsolated {
+                        if SystemActivity.shared.isActive { DockModel.shared.scanLingering() }
+                    }
+                }
+                timer.tolerance = 5
                 RunLoop.main.add(timer, forMode: .common)
                 lingeringTimer = timer
             }
@@ -545,9 +556,22 @@ final class DockModel {
     }
 
     func pin(_ url: URL) {
+        let url = Self.untranslocated(url)
         guard url.standardizedFileURL != Self.finderURL, !pinnedApps.contains(url) else { return }
         pinnedApps.append(url)
         commit()
+    }
+
+    // ダウンロードしたまま開いたアプリは一時的な場所（AppTranslocation）から動いているため、元の場所を固定する
+    private static let translocationOriginal: (@convention(c) (CFURL, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?)? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SecTranslocateCreateOriginalPathForURL") else { return nil }
+        return unsafeBitCast(symbol, to: (@convention(c) (CFURL, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?).self)
+    }()
+
+    private static func untranslocated(_ url: URL) -> URL {
+        guard url.path.contains("/AppTranslocation/"), let original = translocationOriginal?(url as CFURL, nil)?.takeRetainedValue()
+        else { return url }
+        return original as URL
     }
 
     func remove(_ item: DockItem) {
@@ -646,6 +670,11 @@ final class DockModel {
     }
 
     private func handle(_ name: Notification.Name, app: NSRunningApplication?) {
+        // アプリの切り替え直後はバッジが変わっていることが多い。連続で来るので 1 秒以内は間引く
+        if name == NSWorkspace.didActivateApplicationNotification, settings.showBadges,
+           SystemActivity.shared.isActive, Date.now.timeIntervalSince(lastBadgeRefresh) > 1 {
+            refreshBadges()
+        }
         if name == NSWorkspace.didLaunchApplicationNotification || name == NSWorkspace.didActivateApplicationNotification,
            let app {
             // 変わらないときに代入すると、全アイコンが描き直される
@@ -681,10 +710,12 @@ final class DockModel {
             return
         }
         refreshBadges()
-        let timer = Timer(timeInterval: 4, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshBadges() }
+        let timer = Timer(timeInterval: 8, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if SystemActivity.shared.isActive { self?.refreshBadges() }
+            }
         }
-        timer.tolerance = 1.5
+        timer.tolerance = 2
         RunLoop.main.add(timer, forMode: .common)
         badgeTimer = timer
     }
@@ -692,6 +723,7 @@ final class DockModel {
     // 標準 Dock の AX ツリーを読むと時間がかかることがあるため、メインスレッドの外で読む
     private func refreshBadges() {
         guard !badgeLoading else { return }
+        lastBadgeRefresh = .now
         badgeLoading = true
         Task.detached(priority: .utility) {
             let new = SystemDock.badges()

@@ -54,7 +54,7 @@ enum SystemDock {
     static func setHidden(_ hidden: Bool) {
         let d = UserDefaults.standard
         if hidden {
-            var state = d.dictionary(forKey: savedKey) ?? [:]
+            var state = d.dictionary(forKey: savedKey) ?? otherAppSavedState() ?? [:]
             let currents = managed.map { CFPreferencesCopyAppValue($0.key as CFString, domain) }
             // 以前のバージョンで保存した状態に無い項目は、書き換える前の値をここで足す
             for (i, (key, _)) in managed.enumerated() where state[key] == nil {
@@ -81,6 +81,17 @@ enum SystemDock {
         }
         CFPreferencesAppSynchronize(domain)
         restartDock()
+    }
+
+    // 単体版の GlassDock と Shoji は保存先が別。もう片方が隠している最中に引き継いだときは、
+    // 今の値（隠した状態）ではなく、もう片方が保存した元の値を使う
+    private static func otherAppSavedState() -> [String: Any]? {
+        let delay = (CFPreferencesCopyAppValue("autohide-delay" as CFString, domain) as? NSNumber)?.doubleValue
+        guard delay == 1000 else { return nil }
+        return ["com.ryuto.GlassDock", "com.ryuto.Shoji"].lazy
+            .filter { $0 != Bundle.main.bundleIdentifier }
+            .compactMap { UserDefaults.standard.persistentDomain(forName: $0)?[savedKey] as? [String: Any] }
+            .first
     }
 
     static var hasSavedState: Bool { UserDefaults.standard.dictionary(forKey: savedKey) != nil }

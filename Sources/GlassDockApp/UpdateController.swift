@@ -1,11 +1,12 @@
 import AppKit
 import Observation
 import Sparkle
+import GlassDockKit
 
 // Sparkle によるアップデート。配布物は EdDSA 署名で検証されるため、改ざんされた更新は適用されない
 @Observable
 @MainActor
-final class UpdateController {
+final class UpdateController: AppUpdater {
     static let shared = UpdateController()
 
     @ObservationIgnored private let controller: SPUStandardUpdaterController
@@ -17,6 +18,8 @@ final class UpdateController {
         let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String ?? ""
         return !key.isEmpty && !feed.isEmpty
     }
+
+    var isConfigured: Bool { Self.isConfigured }
 
     var automaticallyChecks: Bool {
         didSet { controller.updater.automaticallyChecksForUpdates = automaticallyChecks }
@@ -35,12 +38,6 @@ final class UpdateController {
         guard Self.isConfigured else { return }
         NSApp.activate(ignoringOtherApps: true)
         controller.checkForUpdates(nil)
-    }
-
-    static var version: String {
-        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "\(short) (\(build))"
     }
 }
 

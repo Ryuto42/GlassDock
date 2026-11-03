@@ -125,10 +125,11 @@ struct PreviewContent: View {
             MusicPanel(item: item)
                 .padding(13)
         } else if showCards {
-            let layout = gridLayout
+            let entries = entries
+            let layout = gridLayout(entries.count)
             VStack(alignment: .leading, spacing: 8) {
                 header(maxWidth: layout.width - 8)
-                grid(layout)
+                grid(entries, layout)
             }
             .padding(12)
         } else {
@@ -167,6 +168,42 @@ struct PreviewContent: View {
         .padding(.horizontal, 4)
     }
 
+    private enum Entry: Identifiable {
+        case window(WindowInfo)
+        case set([WindowInfo], vertical: Bool)
+
+        var id: String {
+            switch self {
+            case .window(let w): "w\(w.id)"
+            case .set(let ws, _): "s" + ws.map { "\($0.id)" }.joined(separator: "-")
+            }
+        }
+    }
+
+    // 分割表示の組になっているウィンドウは、相方（別のアプリでも）と合わせて 1 項目にする
+    private var entries: [Entry] {
+        guard !state.splitSets.isEmpty else { return state.windows.map { .window($0) } }
+        let ownIDs = Set(state.windows.map(\.id))
+        var lookup = Dictionary(state.windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for w in state.splitPartners where lookup[w.id] == nil { lookup[w.id] = w }
+        var setOf: [CGWindowID: [WindowInfo]] = [:]
+        for ids in state.splitSets {
+            let members = ids.compactMap { lookup[$0] }
+            guard members.count >= 2, members.contains(where: { ownIDs.contains($0.id) }),
+                  !members.contains(where: { setOf[$0.id] != nil }) else { continue }
+            for m in members { setOf[m.id] = members }
+        }
+        var emitted = Set<CGWindowID>()
+        return state.windows.compactMap { w in
+            guard let members = setOf[w.id] else { return .window(w) }
+            guard emitted.insert(members[0].id).inserted else { return nil }
+            // 次のウィンドウが前のものの下にあれば上下、それ以外は左右に並んでいるとみなす
+            let f = members.map(\.frame)
+            let vertical = zip(f, f.dropFirst()).allSatisfy { $1.minY >= $0.midY && $1.minX < $0.midX }
+            return .set(members, vertical: vertical)
+        }
+    }
+
     private struct GridLayout {
         let cardWidth: CGFloat
         let columns: Int
@@ -174,27 +211,34 @@ struct PreviewContent: View {
     }
 
     // WindowCard の幅は width + 余白 16
-    private var gridLayout: GridLayout {
+    private func gridLayout(_ count: Int) -> GridLayout {
         let cardW = CGFloat(DockSettings.shared.previewSize)
         let horizontal = !settings.position.isVertical
         let available = horizontal ? maxSize.width - 60 : maxSize.width * 0.5
-        let columns = max(1, min(state.windows.count, Int(available / (cardW + 22))))
+        let columns = max(1, min(count, Int(available / (cardW + 22))))
         let width = CGFloat(columns) * (cardW + 16) + CGFloat(columns - 1) * 10
         return GridLayout(cardWidth: cardW, columns: columns, width: width)
     }
 
-    @ViewBuilder private func grid(_ layout: GridLayout) -> some View {
+    @ViewBuilder private func grid(_ entries: [Entry], _ layout: GridLayout) -> some View {
         let columns = layout.columns
-        let rows = stride(from: 0, to: state.windows.count, by: columns).map {
-            Array(state.windows[$0..<min($0 + columns, state.windows.count)])
+        let rows = stride(from: 0, to: entries.count, by: columns).map {
+            Array(entries[$0..<min($0 + columns, entries.count)])
         }
         let icon = DockModel.shared.icon(for: item)
         let content = Grid(horizontalSpacing: 10, verticalSpacing: 10) {
             ForEach(rows.indices, id: \.self) { r in
                 GridRow {
-                    ForEach(rows[r]) { window in
-                        WindowCard(window: window, icon: icon, width: layout.cardWidth)
-                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    ForEach(rows[r]) { entry in
+                        Group {
+                            switch entry {
+                            case .window(let window):
+                                WindowCard(window: window, icon: icon, width: layout.cardWidth)
+                            case .set(let windows, let vertical):
+                                SplitSetCard(windows: windows, vertical: vertical, item: item, icon: icon, width: layout.cardWidth)
+                            }
+                        }
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
                 }
             }
@@ -285,6 +329,129 @@ struct WindowCard: View {
             CircleButton(symbol: "xmark") { PreviewController.shared.close(window) }
         }
         .padding(6)
+    }
+}
+
+// 分割表示の組。組のサムネイルを実際の並びのまま詰めて並べ、1 枚のカードとして見せる。
+// 閉じる・最小化のボタンは組の片方だけに効くと組が崩れるため出さない
+struct SplitSetCard: View {
+    let windows: [WindowInfo]
+    let vertical: Bool
+    let item: DockItem
+    let icon: NSImage
+    let width: CGFloat
+    @Environment(DockSettings.self) private var settings
+    @State private var hovering = false
+
+    private let gap: CGFloat = 3
+
+    var body: some View {
+        let thumbH = width * 0.62
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(.primary.opacity(0.06))
+                tiles(in: CGSize(width: width - 12, height: thumbH - 12))
+                    .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                if windows.allSatisfy(\.isMinimized) {
+                    Label("最小化中", systemImage: "minus")
+                        .font(.system(size: 10, weight: .medium))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(AppGlass(cornerRadius: 9))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(8)
+                }
+            }
+            .frame(width: width, height: thumbH)
+
+            HStack(spacing: 4) {
+                ForEach(Array(apps.enumerated()), id: \.offset) { _, app in
+                    Image(nsImage: app.icon)
+                        .resizable()
+                        .frame(width: 13, height: 13)
+                }
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(hovering ? .primary : .secondary)
+            }
+            .frame(width: width, alignment: .leading)
+            .padding(.horizontal, 2)
+        }
+        .padding(6)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.primary.opacity(hovering ? 0.1 : 0))
+        }
+        .scaleEffect(hovering ? 1.025 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .onHover { h in withAnimation(settings.spring(0.22, damping: 0.8)) { hovering = h } }
+        .onTapGesture { PreviewController.shared.focus(set: windows) }
+    }
+
+    // 組のウィンドウの大きさの比を保ったまま、すき間を空けて枠に収める
+    private func tiles(in box: CGSize) -> some View {
+        let sizes = windows.map { $0.frame.width > 0 && $0.frame.height > 0 ? $0.frame.size : CGSize(width: 1, height: 1) }
+        let spacing = gap * CGFloat(windows.count - 1)
+        let scale = vertical
+            ? min(box.width / (sizes.map(\.width).max() ?? 1), (box.height - spacing) / sizes.reduce(0) { $0 + $1.height })
+            : min((box.width - spacing) / sizes.reduce(0) { $0 + $1.width }, box.height / (sizes.map(\.height).max() ?? 1))
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
+        return layout {
+            ForEach(Array(windows.enumerated()), id: \.element.id) { i, w in
+                tile(w).frame(width: sizes[i].width * scale, height: sizes[i].height * scale)
+            }
+        }
+    }
+
+    @ViewBuilder private func tile(_ w: WindowInfo) -> some View {
+        ZStack {
+            if let image = w.thumbnail {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .saturation(w.isMinimized ? 0.6 : 1)
+                    .transition(.opacity)
+            } else {
+                Rectangle().fill(.primary.opacity(0.06))
+                Image(nsImage: appIcon(w))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: 36, maxHeight: 36)
+                    .padding(4)
+                    .opacity(0.85)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private var ownPID: pid_t? { item.runningApp?.processIdentifier }
+
+    private func appIcon(_ w: WindowInfo) -> NSImage {
+        w.pid == ownPID ? icon : NSRunningApplication(processIdentifier: w.pid)?.icon ?? icon
+    }
+
+    // 組に含まれるアプリ（左から順、重複なし）
+    private var apps: [(pid: pid_t, icon: NSImage, name: String)] {
+        var seen = Set<pid_t>()
+        return windows.compactMap { w in
+            guard seen.insert(w.pid).inserted else { return nil }
+            let name = w.pid == ownPID ? loc(item.name) : NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? ""
+            return (w.pid, appIcon(w), name)
+        }
+    }
+
+    // 同じアプリどうしの組はウィンドウ名、別のアプリとの組はアプリ名を並べる
+    private var title: String {
+        let apps = apps
+        if apps.count == 1 {
+            let titles = windows.map(\.title).filter { !$0.isEmpty }
+            return titles.isEmpty ? apps[0].name : titles.joined(separator: "・")
+        }
+        return apps.map(\.name).joined(separator: "・")
     }
 }
 

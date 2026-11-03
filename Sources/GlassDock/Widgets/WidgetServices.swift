@@ -31,6 +31,10 @@ final class WidgetHub {
     private var active: Set<WidgetKind> = []
     private var dockVisible = true
 
+    private init() {
+        SystemActivity.shared.onChange { _ in WidgetHub.shared.applyPolling() }
+    }
+
     func update(_ kinds: Set<WidgetKind>) {
         guard kinds != active else { return }
         active = kinds
@@ -56,7 +60,7 @@ final class WidgetHub {
 
     private func applyPolling() {
         let k = active
-        let on = dockVisible
+        let on = dockVisible && SystemActivity.shared.isActive
         let overview = k.contains(.overview)
         system.setActive(on && (overview || !k.isDisjoint(with: [.systemMonitor, .network, .storage, .memory, .health])))
         gpu.setActive(on && (overview || k.contains(.gpu)))

@@ -93,6 +93,7 @@ final class DockPanelController {
     private var docks: [String: Dock] = [:]
     private let settings = DockSettings.shared
     private var observers: [NSObjectProtocol] = []
+    private var running = false
 
     var contexts: [DockContext] { docks.values.map(\.context) }
 
@@ -102,12 +103,25 @@ final class DockPanelController {
     }
 
     func start() {
+        running = true
         BackgroundCursor.enable()
         syncScreens()
+        updateWidgetVisibility()
+        guard observers.isEmpty else { return }
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { DockPanelController.shared.syncScreens() } })
         observeSettings()
+    }
+
+    // 統合アプリで単体版に譲るとき。Dock を消し、ウィンドウの調整とほかのアプリに知らせていた領域も取り下げる
+    func stop() {
+        running = false
+        for id in Array(docks.keys) { removeDock(id) }
+        PreviewController.shared.hide(animated: false)
+        layout()
+        unpublishReservedAreas()
+        WidgetHub.shared.setDockVisible(false)
     }
 
     func scheduleHideAll() {
@@ -125,8 +139,19 @@ final class DockPanelController {
         return number.map { "\($0)" } ?? screen.localizedName
     }
 
+    private static func displayUUID(_ screen: NSScreen) -> String? {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue()
+        else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String?
+    }
+
     // 外部ディスプレイの接続・切断や設定の切り替えに合わせて、Dock を作る・消す
     func syncScreens() {
+        guard running else { return }
+        DockSettings.adoptDisplays(NSScreen.screens.compactMap { screen in
+            Self.displayUUID(screen).map { (Self.screenID(screen), $0) }
+        })
         let screens = (settings.showOnAllDisplays ? NSScreen.screens : Array(NSScreen.screens.prefix(1)))
             .filter { !settings.hiddenDisplays.contains(Self.screenID($0)) }
         let wanted = Dictionary(screens.map { (Self.screenID($0), $0) }, uniquingKeysWith: { a, _ in a })
@@ -187,6 +212,7 @@ final class DockPanelController {
         } onChange: {
             DispatchQueue.main.async {
                 let c = DockPanelController.shared
+                guard c.running else { return c.observeSettings() }
                 // コントロールセンターから自動的に隠す・拡大を切り替えたときは開いたままにする
                 let preview = PreviewController.shared
                 if !(preview.isPinned && preview.state.mode == .control) { preview.hide(animated: false) }

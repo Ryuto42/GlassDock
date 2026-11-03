@@ -4,6 +4,11 @@ macOS 26 以降向けの、Liquid Glass で描かれたカスタム Dock です�
 
 [English](#english)
 
+> [!TIP]
+> **まとめて使うなら [Shoji](https://github.com/Ryuto42/Shoji) がおすすめです。** GlassDock を [ShelfTabs](https://github.com/Ryuto42/ShelfTabs)（タブとスナップ）・[MissionView](https://github.com/Ryuto42/MissionView)（Mission Control の代わりの一覧）と 1 つのメニューバーアプリで動かし、Dock のプレビューで分割表示の組をまとめて表示する、最小化した順とサムネイルを一覧と共有する、などの連携が加わります。これから使い始めるなら Shoji から試してください。
+>
+> **Want the all-in-one app?** [Shoji](https://github.com/Ryuto42/Shoji) runs GlassDock together with ShelfTabs and MissionView, and adds integrations such as Dock previews that keep split-view pairs together.
+
 ![GlassDock](docs/images/dock.png)
 
 ## 主な機能
@@ -37,7 +42,7 @@ macOS 26 Tahoe 以降（Apple シリコン / Intel）
 ## インストール
 
 1. [Releases](https://github.com/Ryuto42/GlassDock/releases) から `GlassDock-x.y.z.zip` をダウンロードして展開し、`GlassDock.app` を「アプリケーション」フォルダへ移します
-2. 現在のリリースは Apple の公証を受けていません。初回だけ Finder で `GlassDock.app` を右クリックし、「開く」を選んでください。それでも開けない場合は、ターミナルで次を実行します
+2. 現在のリリースは Apple の公証を受けていません。一度 `GlassDock.app` を開いてから、システム設定 → プライバシーとセキュリティで「このまま開く」を押してください。ターミナルで次を実行しても構いません
 
    ```bash
    xattr -dr com.apple.quarantine /Applications/GlassDock.app
@@ -78,6 +83,10 @@ GlassDock は分析や利用状況の送信を一切行いません。通信す�
 defaults delete com.apple.dock autohide-delay; defaults delete com.apple.dock no-bouncing; killall Dock
 ```
 
+## アンインストール
+
+設定の「ログイン時に起動」をオフにしてから GlassDock を終了し（標準の Dock は元に戻ります）、`/Applications/GlassDock.app` を削除します。設定も消すときは `defaults delete com.ryuto.GlassDock` を実行します。
+
 ## ソースからビルド
 
 Xcode 26 以降が必要です。
@@ -105,7 +114,7 @@ GlassDock は macOS の非公開 API を一部使っています（ウィンド�
 
 ## ライセンス
 
-[GPL-3.0](LICENSE)
+[GPL-3.0](LICENSE) © 2026 Ryuto Kobayashi。アップデートに使っている Sparkle のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
 
 ---
 
@@ -114,8 +123,9 @@ GlassDock は macOS の非公開 API を一部使っています（ウィンド�
 GlassDock is a custom Dock for macOS 26 Tahoe and later, drawn with the same Liquid Glass material as the system Dock. It shows live window previews on hover, a rich right-click menu (including each app's own Dock menu items), a control center, folder stacks, a now-playing panel for Spotify and Music, an Option+Tab window switcher, setting presets, per-display settings, and 25 widgets such as weather, calendar, reminders, a system overview and a pomodoro timer. When the Dock is always shown, maximized windows are sized to stay clear of it.
 
 - **Languages**: English and Japanese. Follows your Mac's language, or choose one in Settings → General → Language.
-- **Install**: download the latest zip from [Releases](https://github.com/Ryuto42/GlassDock/releases), move `GlassDock.app` to `/Applications`, then right-click → Open the first time (builds are not notarized yet). Grant Accessibility and Screen Recording when asked.
+- **Install**: download the latest zip from [Releases](https://github.com/Ryuto42/GlassDock/releases), move `GlassDock.app` to `/Applications`, then open it once and click "Open Anyway" in System Settings > Privacy & Security (builds are not notarized yet). Grant Accessibility and Screen Recording when asked.
 - **Privacy**: no analytics. Network access is limited to Open-Meteo (weather, ~1 km precision), Apple's map search (place names), Spotify artwork, and GitHub (Sparkle updates, verified with EdDSA signatures). Keystrokes and clicks are only inspected to detect Option+Tab, the Globe+Control shortcuts and title-bar double-clicks; nothing is recorded or sent.
 - **Build**: requires Xcode 26. Run `./build.sh install`.
 - **Note**: uses a few private macOS APIs, so it may break with OS updates and cannot ship on the Mac App Store.
-- **License**: GPL-3.0
+- **Uninstall**: turn off "Launch at login", quit GlassDock (the standard Dock is restored), delete `/Applications/GlassDock.app`, and optionally run `defaults delete com.ryuto.GlassDock`.
+- **License**: [GPL-3.0](LICENSE) © 2026 Ryuto Kobayashi. Sparkle is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -12,6 +12,17 @@ final class SettingsWindowController {
 
     func show(tab: SettingsTab = .general) {
         router.tab = tab
+        router.pane = nil
+        present()
+    }
+
+    // GlassDock のタブ名か、統合アプリが足したページの id を開く
+    func show(pane id: String) {
+        router.open(id)
+        present()
+    }
+
+    private func present() {
         if window == nil {
             let host = NSHostingController(rootView: SettingsView(router: router)
                 .environment(DockSettings.shared)
@@ -19,7 +30,7 @@ final class SettingsWindowController {
             // 中身から大きさを毎回計算し直さない（開いたままでも配置の再計算が続かないように）
             host.sizingOptions = []
             let w = NSWindow(contentViewController: host)
-            w.title = "GlassDock"
+            w.title = AppHost.isStandalone ? "GlassDock" : "Shoji"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.titlebarAppearsTransparent = true
             w.toolbar = NSToolbar(identifier: "settings")
@@ -39,6 +50,8 @@ final class SettingsWindowController {
         window?.orderFrontRegardless()
     }
 
+    func close() { window?.close() }
+
     private func windowWillClose() {
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
@@ -49,8 +62,19 @@ final class SettingsWindowController {
 @Observable
 final class SettingsRouter {
     var tab: SettingsTab = .general
+    // 統合アプリが足したページを開いているときの id（nil なら tab を出す）
+    var pane: String?
     // 外観・アイコン・配置で編集するディスプレイ（nil なら共通の設定）
     var displayID: String?
+
+    func open(_ id: String) {
+        if let t = SettingsTab(rawValue: id) {
+            tab = t
+            pane = nil
+        } else if HostSettings.pane(id) != nil {
+            pane = id
+        }
+    }
 
     var targetSettings: DockSettings {
         displayID.map(DockSettings.settings(forDisplay:)) ?? .shared
@@ -109,42 +133,92 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsTab.allCases, selection: Binding<SettingsTab?>(get: { router.tab }, set: { if let t = $0 { router.tab = t } })) { tab in
-                Label {
-                    Text(tab.title)
-                } icon: {
-                    Image(systemName: tab.symbol)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tab.color.gradient))
+            List(selection: Binding<String?>(get: { router.pane ?? router.tab.rawValue }, set: { if let id = $0 { router.open(id) } })) {
+                if HostSettings.panes.isEmpty {
+                    dockItems
+                } else {
+                    ForEach(hostSections.filter { HostSettings.sectionsBeforeDock.contains($0) }, id: \.self) { section in
+                        Section(section) { hostItems(section) }
+                    }
+                    Section(HostSettings.dockSection) { dockItems }
+                    ForEach(hostSections.filter { !HostSettings.sectionsBeforeDock.contains($0) }, id: \.self) { section in
+                        Section(section) { hostItems(section) }
+                    }
                 }
-                .tag(tab)
             }
-            .navigationSplitViewColumnWidth(190)
+            .navigationSplitViewColumnWidth(200)
         } detail: {
             ZStack {
                 SettingsBackdrop()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Text(router.tab.title)
+                if let pane = HostSettings.pane(router.pane), !pane.wrapsInScroll {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(pane.title)
                             .font(.system(size: 28, weight: .bold))
+                            .padding(.horizontal, 28)
                             .padding(.top, 8)
-                        page
+                        pane.content()
+                            .scrollContentBackground(.hidden)
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: 720, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    .id(pane.id)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text(HostSettings.pane(router.pane)?.title ?? router.tab.title)
+                                .font(.system(size: 28, weight: .bold))
+                                .padding(.top, 8)
+                            page
+                        }
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: 720, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .scrollEdgeEffectStyle(.soft, for: .top)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .top)
             }
             .animation(.smooth(duration: 0.25), value: router.tab)
+            .animation(.smooth(duration: 0.25), value: router.pane)
         }
         .environment(router)
     }
 
+    private var hostSections: [String] {
+        HostSettings.panes.map(\.section).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    private func hostItems(_ section: String) -> some View {
+        ForEach(HostSettings.panes.filter { $0.section == section }) { p in
+            sidebarLabel(p.title, symbol: p.symbol, color: p.color).tag(p.id)
+        }
+    }
+
+    @ViewBuilder private var dockItems: some View {
+        ForEach(SettingsTab.allCases) { tab in
+            sidebarLabel(tab.title, symbol: tab.symbol, color: tab.color).tag(tab.rawValue)
+        }
+    }
+
+    private func sidebarLabel(_ title: String, symbol: String, color: Color) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.gradient))
+        }
+    }
+
     @ViewBuilder private var page: some View {
+        if let pane = HostSettings.pane(router.pane) {
+            pane.content()
+        } else {
+            tabPage
+        }
+    }
+
+    @ViewBuilder private var tabPage: some View {
         switch router.tab {
         case .general: GeneralPage()
         case .displays: DisplaysPage()
@@ -351,7 +425,12 @@ private struct PlacementCard: View {
             SwitchRow(title: "自動的に隠す", isOn: $s.autoHide)
             if s.autoHide {
                 RowDivider()
-                SwitchRow(title: "MissionView を開いている間は表示", isOn: $s.stayOpenInMissionView)
+                SwitchRow(title: HostSettings.pane("missionView") != nil ? "ウィンドウ一覧を開いている間は表示" : "MissionView を開いている間は表示",
+                          isOn: $s.stayOpenInMissionView)
+            }
+            if HostSettings.pane("missionView") != nil {
+                RowDivider()
+                SettingsLink("ウィンドウ一覧の設定", pane: "missionView")
             }
         }
     }
@@ -419,18 +498,21 @@ private struct GeneralPage: View {
 
     var body: some View {
         @Bindable var s = settings
-        GlassCard(title: "言語", footer: language != launchLanguage ? "表示言語を切り替えるには GlassDock の再起動が必要です。" : nil) {
-            Row(title: "表示言語") {
-                Picker("", selection: $language) {
-                    ForEach(AppLanguage.allCases) { Text($0.label).tag($0) }
+        // 統合アプリでは表示言語がアプリ全体に効くため出さない
+        if AppHost.isStandalone {
+            GlassCard(title: "言語", footer: language != launchLanguage ? "表示言語を切り替えるには GlassDock の再起動が必要です。" : nil) {
+                Row(title: "表示言語") {
+                    Picker("", selection: $language) {
+                        ForEach(AppLanguage.allCases) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .onChange(of: language) { _, l in l.apply() }
                 }
-                .labelsHidden()
-                .fixedSize()
-                .onChange(of: language) { _, l in l.apply() }
-            }
-            if language != launchLanguage {
-                RowDivider()
-                Row(title: "再起動して反映") { Button("GlassDock を再起動") { AppDelegate.relaunch() }.buttonStyle(.glass) }
+                if language != launchLanguage {
+                    RowDivider()
+                    Row(title: "再起動して反映") { Button("GlassDock を再起動") { AppHost.relaunch() }.buttonStyle(.glass) }
+                }
             }
         }
         GlassCard(title: "Dock の表示") {
@@ -452,6 +534,11 @@ private struct GeneralPage: View {
             RowDivider()
             SwitchRow(title: "Option+Tab でウィンドウを切り替え", isOn: $s.windowSwitcherEnabled)
             RowDivider()
+            // 統合アプリではウィンドウ一覧の Option+Tab と取り合うので、片方だけが有効になることを示す
+            if HostSettings.pane("missionView") != nil {
+                SettingsLink("Option+Tab の切り替え方（ウィンドウ一覧と共通）", pane: "missionView")
+                RowDivider()
+            }
             FileViewerRow()
             RowDivider()
             SliderRow(title: "アニメーション速度", value: $s.animationSpeed, range: 0.5...2.0, format: "%.1f×", step: 0.1)
@@ -459,36 +546,47 @@ private struct GeneralPage: View {
         GlassCard(title: "macOS", footer: "標準 Dock の「自動的に隠す」を有効にして表示を遅らせます。オフにするか GlassDock を終了すると元の設定に戻ります。") {
             SwitchRow(title: "macOS の Dock を隠す", isOn: $s.hideSystemDock)
                 .onChange(of: s.hideSystemDock) { _, v in SystemDock.setHidden(v) }
-            RowDivider()
-            SwitchRow(title: "ログイン時に起動", isOn: $launchAtLogin)
-                .onChange(of: launchAtLogin) { _, v in
-                    do {
-                        if v { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                    } catch {
-                        launchAtLogin = SMAppService.mainApp.status == .enabled
+            if AppHost.isStandalone {
+                RowDivider()
+                SwitchRow(title: "ログイン時に起動", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, v in
+                        do {
+                            if v { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                        } catch {
+                            launchAtLogin = SMAppService.mainApp.status == .enabled
+                        }
                     }
-                }
+            }
             RowDivider()
             Row(title: "サイズと見た目を macOS の Dock に合わせる") {
                 Button("合わせる") { withAnimation(.smooth) { settings.matchSystemDock() } }
                     .buttonStyle(.glass)
             }
         }
-        UpdateCard()
+        if let updater = AppHost.updater { UpdateCard(updates: updater) }
     }
 }
 
 private struct UpdateCard: View {
-    @State private var updates = UpdateController.shared
+    let updates: any AppUpdater
+
+    private var version: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(short) (\(build))"
+    }
 
     var body: some View {
-        GlassCard(title: "アップデート", footer: UpdateController.isConfigured
+        GlassCard(title: "アップデート", footer: updates.isConfigured
                   ? "新しいバージョンは GitHub のリリースから取得し、署名を検証してから適用します。"
                   : "このビルドにはアップデート用の署名鍵が含まれていないため、自動アップデートは無効です。") {
-            Row(title: "バージョン") { Text(UpdateController.version).foregroundStyle(.secondary).monospacedDigit() }
-            if UpdateController.isConfigured {
+            Row(title: "バージョン") { Text(version).foregroundStyle(.secondary).monospacedDigit() }
+            if updates.isConfigured {
                 RowDivider()
-                SwitchRow(title: "アップデートを自動的に確認", isOn: $updates.automaticallyChecks)
+                SwitchRow(title: "アップデートを自動的に確認", isOn: Binding(
+                    get: { updates.automaticallyChecks },
+                    set: { updates.automaticallyChecks = $0 }
+                ))
                 RowDivider()
                 Row(title: "今すぐ確認") {
                     Button("アップデートを確認…") { updates.checkForUpdates() }.buttonStyle(.glass)
@@ -1010,7 +1108,7 @@ private struct PermissionsPage: View {
             }
             if !sr {
                 RowDivider()
-                Row(title: "許可したあとに") { Button("GlassDock を再起動") { AppDelegate.relaunch() }.buttonStyle(.glass) }
+                Row(title: "許可したあとに") { Button("GlassDock を再起動") { AppHost.relaunch() }.buttonStyle(.glass) }
             }
         }
         GlassCard(title: "ウィジェット用（そのウィジェットを追加したときだけ確認されます）") {

@@ -26,6 +26,7 @@ final class WindowFitter {
         }
     }
     private let tolerance: CGFloat = 16
+    private var hasReservation = false
 
     // Dock を常に表示している画面だけ、ダブルクリックを見張る
     func updateReservations() {
@@ -33,12 +34,14 @@ final class WindowFitter {
         let screens = NSScreen.screens
             .filter { DockPanelController.shared.reservedInset(on: $0) != nil }
             .map { CGRect(x: $0.frame.minX, y: primary.frame.maxY - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
+        hasReservation = !screens.isEmpty
         tap.setScreens(screens)
     }
 
     // 画面いっぱいなど、アプリやシステムが大きさを変えたときだけ合わせる。
     // 移動しただけのときや、マウスで端をつかんで大きさを変えたときは、ユーザーが決めた位置なので触らない
     func windowResized(_ window: AXUIElement) {
+        guard hasReservation else { return }
         if NSEvent.pressedMouseButtons != 0 {
             pending.removeAll { CFEqual($0, window) }
             return
@@ -47,6 +50,7 @@ final class WindowFitter {
     }
 
     func windowMoved(_ window: AXUIElement) {
+        guard hasReservation else { return }
         if !moved.contains(where: { CFEqual($0, window) }) { moved.append(window) }
         movedWork?.cancel()
         let item = DispatchWorkItem { [weak self] in
@@ -120,6 +124,7 @@ final class WindowFitter {
     }
 
     func windowChanged(_ window: AXUIElement) {
+        guard hasReservation else { return }
         guard !animator.isAnimating(window) else { return }
         if !pending.contains(where: { CFEqual($0, window) }) { pending.append(window) }
         // アプリ自身の広がる動きが終わってから縮める。途中で触ると押し戻されて行き来する

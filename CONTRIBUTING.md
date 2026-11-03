@@ -12,7 +12,8 @@ GlassDock への協力をありがとうございます。
 
 | フォルダ | 内容 |
 |---|---|
-| `Sources/GlassDock/App` | 起動処理、権限、アップデート |
+| `Sources/GlassDockApp` | 単体アプリの起動処理、ステータスバー、アップデート |
+| `Sources/GlassDock/App` | 本体機能の開始・終了（`GlassDockFeature`、ライブラリ `GlassDockKit` の入口）、権限、言語 |
 | `Sources/GlassDock/Dock` | Dock 本体の表示、項目、設定、ガラス |
 | `Sources/GlassDock/Preview` | ホバー時のパネル、右クリックメニュー、コントロールセンター |
 | `Sources/GlassDock/Services` | ウィンドウ操作、標準 Dock との連携、アプリ操作 |

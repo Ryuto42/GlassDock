@@ -48,14 +48,28 @@ struct WidgetTile: View {
     }
 }
 
+// 秒表示がないときは分が変わる時刻にだけ描き直す
+private struct ClockTimeline<Content: View>: View {
+    let seconds: Bool
+    @ViewBuilder let content: (Date) -> Content
+
+    var body: some View {
+        if seconds {
+            TimelineView(.periodic(from: .now, by: 1)) { content($0.date) }
+        } else {
+            TimelineView(.everyMinute) { content($0.date) }
+        }
+    }
+}
+
 struct AnalogClockTile: View {
     let h: CGFloat
     private var settings: DockSettings { .shared }
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: settings.clockSeconds ? 1 : 15)) { ctx in
-            let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: ctx.date)
+        ClockTimeline(seconds: settings.clockSeconds) { date in
+            let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
             let hr = Double(comps.hour ?? 0), mn = Double(comps.minute ?? 0), sc = Double(comps.second ?? 0)
             let face: Color = .clear
             let ink: Color = scheme == .dark ? .white : .black
@@ -90,14 +104,14 @@ struct DigitalClockTile: View {
     private var settings: DockSettings { .shared }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: settings.clockSeconds ? 1 : 10)) { ctx in
+        ClockTimeline(seconds: settings.clockSeconds) { date in
             VStack(spacing: h * 0.02) {
-                Text(ctx.date, format: ClockFormat.time(seconds: settings.clockSeconds, h24: settings.clock24h))
+                Text(date, format: ClockFormat.time(seconds: settings.clockSeconds, h24: settings.clock24h))
                     .font(.system(size: h * 0.36, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                Text(ctx.date, format: .dateTime.month(.defaultDigits).day().weekday(.short))
+                Text(date, format: .dateTime.month(.defaultDigits).day().weekday(.short))
                     .font(.system(size: h * 0.14, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

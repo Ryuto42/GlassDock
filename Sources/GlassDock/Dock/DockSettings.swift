@@ -388,6 +388,49 @@ final class DockSettings {
         }
     }
 
+    // macOS のディスプレイ番号は、つなぎ直しや再起動で変わることがある。同じディスプレイ（UUID が同じ）が
+    // 別の番号でつながったら、前の番号に保存した専用の設定・非表示の指定・名前を新しい番号へ移す
+    static func adoptDisplays(_ screens: [(id: String, uuid: String)]) {
+        var uuids = stringDictionary("displayUUIDs")
+        let connected = Set(screens.map(\.id))
+        let counts = Dictionary(screens.map { ($0.uuid, 1) }, uniquingKeysWith: +)
+        var changed = false
+        for (id, uuid) in screens where uuids[id] != uuid {
+            changed = true
+            uuids[id] = uuid
+            // 同じ型番のディスプレイを2台つないでいて UUID が区別できないときは移さない
+            guard counts[uuid] == 1,
+                  let old = uuids.first(where: { $0.key != id && $0.value == uuid && !connected.contains($0.key) })?.key
+            else { continue }
+            move(display: old, to: id)
+            uuids[old] = nil
+        }
+        if changed { UserDefaults.standard.set(uuids, forKey: "displayUUIDs") }
+    }
+
+    private static func move(display old: String, to id: String) {
+        let d = UserDefaults.standard
+        if shared.customDisplays.contains(old), !shared.customDisplays.contains(id) {
+            let prefix = "display.\(old)."
+            for (key, value) in d.dictionaryRepresentation() where key.hasPrefix(prefix) {
+                d.set(value, forKey: "display.\(id)." + key.dropFirst(prefix.count))
+                d.removeObject(forKey: key)
+            }
+            profiles[old] = nil
+            profiles[id] = nil
+            shared.customDisplays = shared.customDisplays.map { $0 == old ? id : $0 }
+        }
+        if shared.hiddenDisplays.contains(old), !shared.hiddenDisplays.contains(id) {
+            shared.hiddenDisplays = shared.hiddenDisplays.map { $0 == old ? id : $0 }
+        }
+        var aliases = stringDictionary("displayAliases")
+        if let alias = aliases[old], aliases[id] == nil {
+            aliases[id] = alias
+            aliases[old] = nil
+            d.set(aliases, forKey: "displayAliases")
+        }
+    }
+
     // ディスプレイの名前を覚えておく（外したあとも設定画面に名前を出すため）
     static func remember(display id: String, name: String) {
         var names = stringDictionary("displayNames")

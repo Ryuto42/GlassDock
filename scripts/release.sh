@@ -16,7 +16,8 @@ TOOLS=".build/artifacts/sparkle/Sparkle/bin"
 
 # CFBundleVersion は Sparkle が新旧の比較に使うため、必ず増える値にする
 BUILD="$(date +%Y%m%d%H%M)"
-VERSION="$VERSION" BUILD="$BUILD" ARCHS="arm64 x86_64" SIGN_IDENTITY="${SIGN_IDENTITY:--}" ./build.sh
+# 証明書は build.sh が選ぶ（毎回同じ証明書で署名しないと、更新のたびに利用者の権限が外れる）
+VERSION="$VERSION" BUILD="$BUILD" ARCHS="arm64 x86_64" ./build.sh
 
 rm -rf dist && mkdir -p dist
 ZIP="dist/GlassDock-$VERSION.zip"
@@ -28,7 +29,7 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   xcrun stapler staple build/GlassDock.app
   rm dist/notarize.zip
 else
-  echo "warning: 公証していないビルドです。初回起動時に「右クリック → 開く」が必要になります" >&2
+  echo "warning: 公証していないビルドです。初回起動時に「システム設定 → プライバシーとセキュリティ → このまま開く」が必要になります" >&2
 fi
 
 ditto -c -k --sequesterRsrc --keepParent build/GlassDock.app "$ZIP"

@@ -64,18 +64,28 @@ final class WindowService {
         return result
     }
 
-    // ScreenCaptureKit の一覧を基準にし、AX で最小化状態とタイトルを補う
-    func windows(pid: pid_t) async -> [WindowInfo] {
+    // ScreenCaptureKit の一覧を基準にし、AX で最小化状態とタイトルを補う。
+    // partners は分割表示の組の相方（別のアプリのウィンドウ）。見つかったものを末尾に加えて返す
+    func windows(pid: pid_t, partners: [(pid: pid_t, windowID: CGWindowID)] = []) async -> [WindowInfo] {
         let axTask = Task.detached(priority: .userInitiated) { Self.axSnapshot(pid: pid) }
+        let partnerPIDs = Set(partners.map(\.pid)).subtracting([pid])
+        let partnerAXTask = Task.detached(priority: .userInitiated) {
+            Dictionary(uniqueKeysWithValues: partnerPIDs.map { ($0, Self.axSnapshot(pid: $0)) })
+        }
         var list: [WindowInfo] = []
         let content = Permissions.screenRecording
             ? try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) : nil
         let ax = await axTask.value
+        let partnerAX = await partnerAXTask.value
 
         if let content {
             let appHidden = NSRunningApplication(processIdentifier: pid)?.isHidden ?? false
-            for w in content.windows where w.owningApplication?.processID == pid {
+            // ダウンロードや権限のポップアップなど、layer 0 に出る補助ウィンドウを除く（AX が読めないときは絞らない）
+            let userIDs = Set(ax.filter { SharedWindows.isUserWindow(subrole: $0.value.subrole) }.keys)
+            let owned = content.windows.filter { $0.owningApplication?.processID == pid }
+            for w in owned {
                 guard w.windowLayer == 0, w.frame.width > 60, w.frame.height > 40 else { continue }
+                if !userIDs.isEmpty, !userIDs.contains(w.windowID) { continue }
                 let axw = ax[w.windowID]
                 let minimized = axw?.minimized ?? false
                 let title = w.title.flatMap { $0.isEmpty ? nil : $0 } ?? axw?.title ?? ""
@@ -96,9 +106,47 @@ final class WindowService {
                         && outer.frame != inner.frame && outer.frame.contains(inner.frame)
                 }
             }
+            // タブにまとめたウィンドウを最小化すると、タブがそれぞれ同じ位置・大きさの最小化ウィンドウとして返る。
+            // 1枚にまとめる（画像を覚えているものを優先して残す）
+            var kept: [String: Int] = [:]
+            var merged: [WindowInfo] = []
+            for w in list {
+                guard w.isMinimized else { merged.append(w); continue }
+                let key = "\(Int(w.frame.minX)),\(Int(w.frame.minY)),\(Int(w.frame.width)),\(Int(w.frame.height))"
+                if let i = kept[key] {
+                    if merged[i].thumbnail == nil, w.thumbnail != nil { merged[i] = w }
+                } else {
+                    kept[key] = merged.count
+                    merged.append(w)
+                }
+            }
+            list = merged
+            // 閉じたウィンドウの画像を残さない
+            let alive = Set(owned.map(\.windowID))
+            for id in scWindows.keys where scWindows[id]?.owningApplication?.processID == pid && !alive.contains(id) {
+                scWindows[id] = nil
+                thumbnailCache[id] = nil
+            }
+            if !partnerPIDs.isEmpty {
+                let byID = Dictionary(content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
+                for p in partners where p.pid != pid {
+                    guard let w = byID[p.windowID], w.windowLayer == 0 else { continue }
+                    let axw = partnerAX[p.pid]?[p.windowID]
+                    let minimized = axw?.minimized ?? false
+                    let hidden = NSRunningApplication(processIdentifier: p.pid)?.isHidden ?? false
+                    guard w.isOnScreen || (axw != nil && (minimized || hidden)) else { continue }
+                    scWindows[w.windowID] = w
+                    list.append(WindowInfo(
+                        id: w.windowID, pid: p.pid,
+                        title: w.title.flatMap { $0.isEmpty ? nil : $0 } ?? axw?.title ?? "", frame: w.frame,
+                        isMinimized: minimized, isOnScreen: w.isOnScreen,
+                        thumbnail: thumbnailCache[w.windowID]
+                    ))
+                }
+            }
         } else {
             for (id, w) in ax {
-                guard w.subrole == nil || w.subrole == kAXStandardWindowSubrole || w.subrole == kAXDialogSubrole else { continue }
+                guard SharedWindows.isUserWindow(subrole: w.subrole) else { continue }
                 list.append(WindowInfo(
                     id: id, pid: pid, title: w.title ?? "",
                     frame: .zero, isMinimized: w.minimized,
@@ -111,7 +159,9 @@ final class WindowService {
 
     func captureThumbnails(for windows: [WindowInfo], maxSide: CGFloat) async -> [CGWindowID: CGImage] {
         let scale = NSScreen.main?.backingScaleFactor ?? 2
-        let targets = windows.filter { $0.isOnScreen && !$0.isMinimized }.compactMap { info -> (CGWindowID, SCWindow)? in
+        let targets = windows.filter {
+            ($0.isOnScreen && !$0.isMinimized) || ($0.isMinimized && thumbnailCache[$0.id] == nil)
+        }.compactMap { info -> (CGWindowID, SCWindow)? in
             scWindows[info.id].map { (info.id, $0) }
         }
         let images = await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
@@ -136,6 +186,10 @@ final class WindowService {
         thumbnailCache.merge(images) { $1 }
         return images
     }
+
+    func cachedThumbnail(_ id: CGWindowID) -> CGImage? { thumbnailCache[id] }
+
+    func storeThumbnail(_ image: CGImage, for id: CGWindowID) { thumbnailCache[id] = image }
 
     func focus(_ window: WindowInfo) {
         let app = NSRunningApplication(processIdentifier: window.pid)
