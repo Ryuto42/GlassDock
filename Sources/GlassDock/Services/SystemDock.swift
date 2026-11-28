@@ -1,3 +1,4 @@
+import os
 import AppKit
 import ApplicationServices
 
@@ -104,7 +105,10 @@ enum SystemDock {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
         p.arguments = ["Dock"]
-        try? p.run()
+        do { try p.run() } catch {
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.ryuto.GlassDock", category: "SystemDock")
+                .error("failed to restart Dock: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // システム Dock の AX ツリーからバッジ（未読数など）を読む

@@ -44,6 +44,10 @@ final class DockModel {
     @ObservationIgnored private var iconCache: [String: NSImage] = [:]
     @ObservationIgnored private var cgIconCache: [String: CGImage] = [:]
     @ObservationIgnored private var renderedFor = ""
+    // 統合アプリで機能を止めている間は、監視とタイマーを止める
+    @ObservationIgnored private var suspended = false
+    @ObservationIgnored private var trashState: (empty: Bool, checked: Date) = (true, .distantPast)
+    @ObservationIgnored private var trashQuerying = false
 
     static let finderURL = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
 
@@ -200,6 +204,7 @@ final class DockModel {
         }
 
         if result != items { items = result }
+        guard !suspended else { return }
         DownloadWatcher.shared.setActive(folders.contains { $0.standardizedFileURL.path == DownloadWatcher.folder.standardizedFileURL.path })
         WidgetHub.shared.update(Set(leadingWidgets + trailingWidgets))
         // 初期化中に DockModel.shared を再入しないよう、次のループで同期する
@@ -234,13 +239,34 @@ final class DockModel {
     // ゴミ箱は中身の有無で絵が変わるため、状態ごとに覚えておく（拡大中に毎回描き直さない）
     private func cacheKey(for item: DockItem) -> String {
         guard item.kind == .trash else { return item.id }
-        return Self.isTrashEmpty(item.url) ? "trash.empty" : "trash.full"
+        return isTrashEmpty(item.url) ? "trash.empty" : "trash.full"
     }
 
-    private static func isTrashEmpty(_ url: URL?) -> Bool {
+    // 描くたびに呼ばれるので、しばらくは前の結果を使う。ゴミ箱はフルディスクアクセスがないと読めないため、そのときは Finder に数えてもらう
+    private func isTrashEmpty(_ url: URL?) -> Bool {
         guard let url else { return true }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
-        return !names.contains { !$0.hasPrefix(".") }
+        guard Date.now.timeIntervalSince(trashState.checked) > 2 else { return trashState.empty }
+        trashState.checked = .now
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) {
+            trashState.empty = !names.contains { !$0.hasPrefix(".") }
+        } else {
+            countTrashWithFinder()
+        }
+        return trashState.empty
+    }
+
+    private func countTrashWithFinder() {
+        guard !trashQuerying else { return }
+        trashQuerying = true
+        Task {
+            let result = await AppleScript.run("tell application \"Finder\" to count items of trash")
+            trashQuerying = false
+            guard let count = result.flatMap({ Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) else { return }
+            if trashState.empty != (count == 0) {
+                trashState.empty = count == 0
+                invalidateIcons()
+            }
+        }
     }
 
     // Dock では CGImage を使う。NSImage のままだと拡大中に大きさが変わるたびに CPU で描き直される
@@ -438,6 +464,7 @@ final class DockModel {
 
     // lsappinfo を呼ぶのでメインスレッドの外で調べる。残っているあいだだけ、なくなったかを時々確かめる
     func scanLingering() {
+        guard !suspended else { return }
         guard !lingeringScan.running else {
             lingeringScan.again = true
             return
@@ -454,7 +481,7 @@ final class DockModel {
             if found.isEmpty {
                 lingeringTimer?.invalidate()
                 lingeringTimer = nil
-            } else if lingeringTimer == nil {
+            } else if lingeringTimer == nil, !suspended {
                 let timer = Timer(timeInterval: 30, repeats: true) { _ in
                     MainActor.assumeIsolated {
                         if SystemActivity.shared.isActive { DockModel.shared.scanLingering() }
@@ -652,6 +679,29 @@ final class DockModel {
 
     // MARK: - Observation
 
+    func suspend() {
+        guard !suspended else { return }
+        suspended = true
+        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        observers = []
+        badgeTimer?.invalidate()
+        badgeTimer = nil
+        lingeringTimer?.invalidate()
+        lingeringTimer = nil
+        DownloadWatcher.shared.setActive(false)
+        WidgetHub.shared.suspend()
+        MinimizeTracker.shared.sync([])
+    }
+
+    func resume() {
+        guard suspended else { return }
+        suspended = false
+        observeWorkspace()
+        rebuild()
+        scanLingering()
+        updateBadgeTimer()
+    }
+
     private func observeWorkspace() {
         let center = NSWorkspace.shared.notificationCenter
         let names: [Notification.Name] = [
@@ -705,6 +755,7 @@ final class DockModel {
     func updateBadgeTimer() {
         badgeTimer?.invalidate()
         badgeTimer = nil
+        guard !suspended else { return }
         guard settings.showBadges else {
             badges = [:]
             return
@@ -722,7 +773,7 @@ final class DockModel {
 
     // 標準 Dock の AX ツリーを読むと時間がかかることがあるため、メインスレッドの外で読む
     private func refreshBadges() {
-        guard !badgeLoading else { return }
+        guard !badgeLoading, !suspended else { return }
         lastBadgeRefresh = .now
         badgeLoading = true
         Task.detached(priority: .utility) {

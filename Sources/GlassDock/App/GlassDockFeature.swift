@@ -7,6 +7,7 @@ import ApplicationServices
 public final class GlassDockFeature: NSObject {
     private var started = false
     private var observingMissionView = false
+    private var missionViewObservers: [NSObjectProtocol] = []
 
     public override init() {
         super.init()
@@ -23,7 +24,7 @@ public final class GlassDockFeature: NSObject {
         // 前回クラッシュなどで元に戻せなかった場合は、ここで標準 Dock を戻す
         if !settings.hideSystemDock, SystemDock.hasSavedState { SystemDock.setHidden(false) }
 
-        _ = DockModel.shared
+        DockModel.shared.resume()
         DockPanelController.shared.start()
         observeMissionView()
         WindowSwitcher.shared.start()
@@ -42,6 +43,10 @@ public final class GlassDockFeature: NSObject {
         if restoreSystemDock, SystemDock.hasSavedState { SystemDock.setHidden(false) }
         WindowSwitcher.shared.stop()
         DockPanelController.shared.stop()
+        DockModel.shared.suspend()
+        missionViewObservers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
+        missionViewObservers = []
+        observingMissionView = false
         DockVisibility.heldOpen = false
         SettingsWindowController.shared.close()
     }
@@ -103,20 +108,20 @@ public final class GlassDockFeature: NSObject {
         guard !observingMissionView else { return }
         observingMissionView = true
         let center = DistributedNotificationCenter.default()
-        center.addObserver(forName: .init("com.ryuto.MissionView.didOpen"), object: nil, queue: .main) { _ in
+        missionViewObservers.append(center.addObserver(forName: .init("com.ryuto.MissionView.didOpen"), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 DockVisibility.heldOpen = true
                 DockPanelController.shared.contexts
                     .filter { $0.settings.stayOpenInMissionView }
                     .forEach { $0.visibility.reveal() }
             }
-        }
-        center.addObserver(forName: .init("com.ryuto.MissionView.didClose"), object: nil, queue: .main) { _ in
+        })
+        missionViewObservers.append(center.addObserver(forName: .init("com.ryuto.MissionView.didClose"), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 DockVisibility.heldOpen = false
                 DockPanelController.shared.scheduleHideAll()
             }
-        }
+        })
     }
 }
 
@@ -131,8 +136,8 @@ package enum AppHost {
         let path = Bundle.main.bundlePath
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // パスはシェル文字列に埋め込まず、引数（$0）として渡す
-        p.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$0\"", path]
+        // パスはシェル文字列に埋め込まず、引数（$0）として渡す。終了処理が長引いても開き直せるよう、自分が終わるのを待つ
+        p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"", path, String(getpid())]
         try? p.run()
         NSApp.terminate(nil)
     }
