@@ -1,17 +1,35 @@
 # GlassDock
 
-macOS 26 以降向けの、Liquid Glass で描かれたカスタム Dock です。アイコンにホバーするとウィンドウのライブプレビューを表示し、天気や予定などのウィジェットを Dock に並べられます。
+> [English](#english)
 
-[English](#english)
+![GlassDock](docs/images/dock.png)
 
 > [!TIP]
 > **まとめて使うなら [Shoji](https://github.com/Ryuto42/Shoji) がおすすめです。** GlassDock を [ShelfTabs](https://github.com/Ryuto42/ShelfTabs)（タブとスナップ）・[MissionView](https://github.com/Ryuto42/MissionView)（Mission Control の代わりの一覧）と 1 つのメニューバーアプリで動かし、Dock のプレビューで分割表示の組をまとめて表示する、最小化した順とサムネイルを一覧と共有する、などの連携が加わります。これから使い始めるなら Shoji から試してください。
 >
 > **Want the all-in-one app?** [Shoji](https://github.com/Ryuto42/Shoji) runs GlassDock together with ShelfTabs and MissionView, and adds integrations such as Dock previews that keep split-view pairs together.
 
-![GlassDock](docs/images/dock.png)
+GlassDock は、macOS 26 以降向けの Liquid Glass で描かれたカスタム Dock です。アイコンにホバーするとウィンドウのライブプレビューを表示し、天気や予定などのウィジェットを Dock に並べられます。
 
-## 主な機能
+システムの Dock と同じ種類のガラスで描くので、見た目がなじみます。右クリックメニュー、コントロールセンター、Option+Tab のウィンドウスイッチャー、ディスプレイごとの設定、設定をまるごと切り替えるプリセットまで、Dock まわりをひとつにまとめています。
+
+| ウィンドウプレビュー | 右クリックメニュー | コントロールセンター |
+|---|---|---|
+| ![ウィンドウプレビュー](docs/images/preview.png) | ![右クリックメニュー](docs/images/menu.png) | ![コントロールセンター](docs/images/control-center.png) |
+
+## 特徴
+
+- macOS の Dock と同じ種類の Liquid Glass で描き、素材・色・角丸・枠線・影も調整できる
+- アイコンにホバーするとウィンドウのライブプレビューを表示し、クリックで前面、最小化や閉じるも操作できる
+- 時計・天気・次の予定・再生中の曲・CPU やメモリなど 25 種類のウィジェットを Dock に置ける
+- コントロールセンターと右クリックメニューで、アプリ検索・音量・ダークモード・全ウィンドウの操作ができる
+- 配置・外観・固定アプリ・ウィジェットをプリセットに保存し、ディスプレイごとに別の設定も使える
+
+見た目の設定はプリセットとして名前を付けて保存でき、ワンタップで切り替えられます。Dock を常に表示しているときは、最大化したウィンドウが最初から Dock を避けた大きさになります。
+
+設定で「macOS の Dock を隠す」をオンにすると、標準の Dock を隠して弾む動きも止めます。オフにするか GlassDock を終了するとすべて元の設定に戻り、強制終了のあとも次の起動と終了で戻ります。
+
+## 機能の詳細
 
 - **macOS の Dock と同じ Liquid Glass**：システムの Dock と同じ種類のガラスで描画します。素材・色・角丸・枠線・影も調整できます
 - **ウィンドウプレビュー**：ホバーでウィンドウのサムネイルを表示します。クリックで前面に出し、最小化や閉じる操作もできます
@@ -28,12 +46,6 @@ macOS 26 以降向けの、Liquid Glass で描かれたカスタム Dock です�
 - **アイコン**：拡大表示（標準・波・持ち上げ）、モノクロや色付き、アプリごとのアイコン差し替え、ウィンドウ数に応じたインジケータ
 - **日本語・英語**：Mac の言語に合わせて切り替わります。設定の「一般 → 言語」で固定することもできます
 - **自動アップデート**：Sparkle で GitHub のリリースから更新します。更新ファイルは署名を検証してから適用します
-
-## スクリーンショット
-
-| ウィンドウプレビュー | 右クリックメニュー | コントロールセンター |
-|---|---|---|
-| ![ウィンドウプレビュー](docs/images/preview.png) | ![右クリックメニュー](docs/images/menu.png) | ![コントロールセンター](docs/images/control-center.png) |
 
 ## 動作環境
 
